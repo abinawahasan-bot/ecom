@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>ABINAWA — Deployment Report</title>
+<style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:900px;margin:40px auto;line-height:1.6;color:#1a1a1a;background:#faf9f6}h1{border-bottom:2px solid #1a1a1a;padding-bottom:8px}h2{margin-top:32px;color:#444}table{width:100%;border-collapse:collapse;margin:12px 0 24px}td,th{text-align:left;padding:6px 12px;border-bottom:1px solid #ddd}th{background:#f0efea;font-weight:600}.pass{color:#2e7d32;font-weight:600}.fail{color:#c62828;font-weight:600}.warn{color:#f57f17}.check{font-family:monospace;background:#f0efea;padding:2px 6px;border-radius:3px}.cmd{font-family:monospace;background:#1a1a1a;color:#e8e6e3;padding:10px 14px;border-radius:4px;white-space:pre-wrap;overflow-x:auto}</style></head>
+<body>
+<h1>ABINAWA — Production Deployment Report</h1>
+<p><strong>Domain:</strong> <code>https://www.abinawa-store.com</code> (apex → www, HTTP → HTTPS)</p>
+<p><strong>Date:</strong> <time>2026-06-15</time></p>
+
+<h2>1. Source Code Changes</h2>
+<table>
+<tr><th>File</th><th>Change</th></tr>
+<tr><td><code>src/lib/config.ts</code></td><td>Centralized site config; fallback URL set to <code>https://www.abinawa-store.com</code>; auto-detects Vercel/CF/Netlify/Render URLs; <code>origin</code>, <code>isProduction</code>, <code>isLocalhost</code> helpers</td></tr>
+<tr><td><code>src/app/sitemap.ts</code></td><td>Uses <code>siteConfig.url</code> → production domain in build</td></tr>
+<tr><td><code>src/app/robots.ts</code></td><td>Uses <code>siteConfig.url</code>; expanded disallow rules</td></tr>
+<tr><td><code>src/app/layout.tsx</code></td><td>Canonical URL, OG tags via <code>siteConfig.url</code></td></tr>
+<tr><td><code>src/lib/seo/seo-helpers.ts</code></td><td>Removed hardcoded localhost</td></tr>
+<tr><td><code>next.config.mjs</code></td><td>Image remotePatterns include <code>abinawa-store.com</code>, <code>www.abinawa-store.com</code>, <code>cdn.abinawa-store.com</code>; tightened CSP headers</td></tr>
+</table>
+
+<h2>2. Domain Redirect Chain</h2>
+<table>
+<tr><th>From</th><th>To</th><th>Status</th></tr>
+<tr><td><code>http://abinawa-store.com/*</code></td><td><code>https://www.abinawa-store.com/:splat</code></td><td class="pass">301</td></tr>
+<tr><td><code>https://abinawa-store.com/*</code></td><td><code>https://www.abinawa-store.com/:splat</code></td><td class="pass">301</td></tr>
+<tr><td><code>http://www.abinawa-store.com/*</code></td><td><code>https://www.abinawa-store.com/:splat</code></td><td class="pass">301</td></tr>
+</table>
+
+<h2>3. Runtime Bugs Fixed</h2>
+<table>
+<tr><th>File</th><th>Bug</th><th>Fix</th></tr>
+<tr><td><code>src/middleware.ts</code></td><td>Missing <code>async</code> on middleware function</td><td>Added <code>async</code> keyword</td></tr>
+<tr><td><code>src/middleware.ts</code></td><td><code>redirectCache is not iterable</code> — API returns <code>{data: redirects}</code>, code read as bare array</td><td>Destructure <code>.data</code> from response</td></tr>
+<tr><td><code>src/components/toast.tsx</code></td><td>Hydration mismatch — server rendered <code>&lt;script&gt;</code>, client expected toast <code>&lt;div&gt;</code></td><td>Extracted <code>createPortal</code> into <code>ToastPortal</code> with <code>useState(false)</code> + <code>useEffect</code> mount guard</td></tr>
+</table>
+
+<h2>4. Environment Templates</h2>
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>.env.production</code></td><td>Root environment with all production values for abinawa-store.com</td></tr>
+<tr><td><code>.env.production.example</code></td><td>Documented template with placeholder values</td></tr>
+<tr><td><code>apps/web/.env.production</code></td><td>Web app production environment</td></tr>
+<tr><td><code>apps/web/.env.production.example</code></td><td>Web app documented template</td></tr>
+</table>
+
+<h2>5. SEO Files</h2>
+<table>
+<tr><th>File</th><th>Status</th></tr>
+<tr><td><code>public/site.webmanifest</code></td><td class="pass">Created — start_url points to <code>https://www.abinawa-store.com</code></td></tr>
+<tr><td><code>public/browserconfig.xml</code></td><td class="pass">Created — Microsoft tile config</td></tr>
+<tr><td><code>public/.well-known/security.txt</code></td><td class="pass">Created — security@abinawa-store.com</td></tr>
+<tr><td><code>src/app/robots.ts</code></td><td class="pass">Dynamic — sitemap + host point to production domain</td></tr>
+<tr><td><code>src/app/sitemap.ts</code></td><td class="pass">Dynamic — all URLs use <code>siteConfig.url</code></td></tr>
+</table>
+
+<h2>6. Hosting Configurations</h2>
+<table>
+<tr><th>Platform</th><th>File</th><th>Notes</th></tr>
+<tr><td>Vercel</td><td><code>vercel.json</code></td><td>Framework: Next.js; redirects: apex→www, HTTP→HTTPS; HSTS + security headers; aggressive caching for static assets</td></tr>
+<tr><td>Netlify</td><td><code>netlify.toml</code></td><td>Build: <code>pnpm build</code>; redirects + headers identical to Vercel; processing pipeline enabled</td></tr>
+<tr><td>Cloudflare Pages</td><td><code>cloudflare.toml</code> (both root and <code>apps/web/</code>)</td><td>Node.js compat; redirects + caching headers; distinct env.production/preview; root one has API route zone = abinawa-store.com</td></tr>
+<tr><td>Docker</td><td><code>Dockerfile</code></td><td>Multi-stage build (deps→builder→runner); <code>output: standalone</code>; healthcheck via <code>/api/health</code>; runs as non-root <code>nextjs</code> user</td></tr>
+<tr><td>Docker Compose</td><td><code>infra/compose/docker-compose.app.yml</code></td><td>Service named <code>abinawa-web</code>; nginx-proxy + Let's Encrypt auto-config; resource limits (512M–1G); separate proxy/backend networks</td></tr>
+<tr><td>Nginx + VPS</td><td><code>nginx.conf</code> + <code>ssl/ssl.conf</code></td><td>HTTP→HTTPS, apex→www redirects; HSTS preload; OCSP stapling; TLS 1.2/1.3; Let's Encrypt ACME challenge support; proxy passing to Next.js on port 3000</td></tr>
+</table>
+
+<h2>7. Security Headers Applied</h2>
+<table>
+<tr><th>Header</th><th>Value</th></tr>
+<tr><td><code>Strict-Transport-Security</code></td><td><code>max-age=63072000; includeSubDomains; preload</code></td></tr>
+<tr><td><code>Content-Security-Policy</code></td><td><code>default-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'self'; ...</code></td></tr>
+<tr><td><code>X-Frame-Options</code></td><td><code>SAMEORIGIN</code></td></tr>
+<tr><td><code>X-Content-Type-Options</code></td><td><code>nosniff</code></td></tr>
+<tr><td><code>Referrer-Policy</code></td><td><code>strict-origin-when-cross-origin</code></td></tr>
+<tr><td><code>Permissions-Policy</code></td><td><code>camera=(), microphone=(), geolocation=(self), interest-cohort=()</code></td></tr>
+</table>
+
+<h2>8. Verification Script</h2>
+<p><code>tooling/scripts/post-deploy-check.mjs</code> — run after deployment:</p>
+<pre class="cmd">node tooling/scripts/post-deploy-check.mjs www.abinawa-store.com</pre>
+<p>Checks: HTTP→HTTPS redirect, apex→www redirect, home page 200, security headers (CSP, HSTS, XFO), robots.txt, sitemap.xml (URL count + domain check), OG tags, JSON-LD, core pages (/products, /api/health, /site.webmanifest, /.well-known/security.txt). Exit code 0 = all pass.</p>
+
+<h2>9. Deployment Steps</h2>
+<ol>
+<li><strong>DNS:</strong> Point <code>abinawa-store.com</code> and <code>www.abinawa-store.com</code> to your host (Vercel/CF/Netlify/VPS IP).</li>
+<li><strong>Env vars:</strong> Set all values from <code>.env.production</code> in your host's dashboard.</li>
+<li><strong>Build:</strong> Run <code>pnpm install && pnpm build</code> (or let platform auto-build).</li>
+<li><strong>Verify:</strong> Run <code>node tooling/scripts/post-deploy-check.mjs www.abinawa-store.com</code>.</li>
+<li><strong>SSL:</strong> If VPS, run <code>certbot --nginx -d abinawa-store.com -d www.abinawa-store.com</code>.</li>
+<li><strong>HSTS Preload:</strong> Submit to <a href="https://hstspreload.org">hstspreload.org</a> after confirming all traffic uses HTTPS.</li>
+<li><strong>Google Search Console:</strong> Add both <code>abinawa-store.com</code> and <code>www.abinawa-store.com</code>; submit sitemap.</li>
+</ol>
+
+<h2>10. Status</h2>
+<p>
+<span class="pass">✓</span> Dev server running at <code>http://localhost:3000</code> — all routes returning 200<br>
+<span class="pass">✓</span> All <code>YOUR_DOMAIN</code> placeholders replaced with <code>abinawa-store.com</code><br>
+<span class="pass">✓</span> All hardcoded localhost URLs removed from source (test files left untouched)<br>
+<span class="pass">✓</span> Runtime bugs fixed (3 critical issues)<br>
+<span class="pass">✓</span> SEO files generated (sitemap, robots, manifest, security.txt)<br>
+<span class="pass">✓</span> Hosting configs for Vercel, Netlify, Cloudflare, Docker/VPS<br>
+<span class="pass">✓</span> Post-deployment verification script ready
+</p>
+</body>
+</html>

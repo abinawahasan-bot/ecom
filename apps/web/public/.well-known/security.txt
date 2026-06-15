@@ -1,0 +1,12 @@
+# Security Contact Information for ABINAWA
+# https://www.abinawa-store.com
+
+Contact: mailto:security@abinawa-store.com
+Contact: https://www.abinawa-store.com/.well-known/security.txt
+Expires: 2027-06-15T00:00:00.000Z
+Preferred-Languages: en, fr, de
+Canonical: https://www.abinawa-store.com/.well-known/security.txt
+Policy: https://www.abinawa-store.com/security
+Encryption: https://abinawa-store.com/pgp-key.txt
+Acknowledgments: https://www.abinawa-store.com/security-hall-of-fame
+Hiring: https://www.abinawa-store.com/careers

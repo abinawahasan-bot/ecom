@@ -1,0 +1,212 @@
+# =============================================================================
+# ABINAWA — Full Observability Stack
+# Metrics: Prometheus + Node Exporter
+# Logs:    Loki + Promtail
+# Traces:  Tempo
+# Collect: OpenTelemetry Collector
+# Alert:   Alertmanager
+# Dash:    Grafana
+# =============================================================================
+
+name: abinawa-observability
+
+services:
+  # ── Prometheus ──────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: abinawa-prometheus
+    hostname: abinawa-prometheus
+    restart: always
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--storage.tsdb.retention.size=10GB'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+      - '--alertmanager.timeout=10s'
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts/:/etc/prometheus/alerts/:ro
+      - prometheus_data:/prometheus
+    networks:
+      - abinawa-observability
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 2G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+
+  # ── Node Exporter ───────────────────────────────────────────────
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: abinawa-node-exporter
+    hostname: abinawa-node-exporter
+    restart: always
+    command:
+      - '--path.rootfs=/host'
+      - '--collector.textfile.directory=/host/var/lib/node_exporter/textfile'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    ports:
+      - "127.0.0.1:9100:9100"
+    volumes:
+      - /:/host:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+    networks:
+      - abinawa-observability
+
+  # ── Loki (Logs) ─────────────────────────────────────────────────
+  loki:
+    image: grafana/loki:latest
+    container_name: abinawa-loki
+    hostname: abinawa-loki
+    restart: always
+    command: -config.file=/etc/loki/loki-config.yaml
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ./loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - loki_data:/loki
+    networks:
+      - abinawa-observability
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1G
+
+  # ── Promtail (Log Shipper) ──────────────────────────────────────
+  promtail:
+    image: grafana/promtail:latest
+    container_name: abinawa-promtail
+    hostname: abinawa-promtail
+    restart: always
+    command: -config.file=/etc/promtail/promtail-config.yaml
+    volumes:
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/www/abinawa-store:/var/www/abinawa-store:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    networks:
+      - abinawa-observability
+
+  # ── Tempo (Traces) ──────────────────────────────────────────────
+  tempo:
+    image: grafana/tempo:latest
+    container_name: abinawa-tempo
+    hostname: abinawa-tempo
+    restart: always
+    command: -config.file=/etc/tempo/tempo-config.yaml
+    ports:
+      - "127.0.0.1:3200:3200"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    volumes:
+      - ./tempo/tempo-config.yaml:/etc/tempo/tempo-config.yaml:ro
+      - tempo_data:/tempo
+    networks:
+      - abinawa-observability
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1G
+
+  # ── OpenTelemetry Collector ─────────────────────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: abinawa-otel-collector
+    hostname: abinawa-otel-collector
+    restart: always
+    command: --config=/etc/otel/config.yaml
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:6831:6831"
+      - "127.0.0.1:9411:9411"
+    volumes:
+      - ./otel-collector/otel-config.yaml:/etc/otel/config.yaml:ro
+    networks:
+      - abinawa-observability
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  # ── Alertmanager ────────────────────────────────────────────────
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: abinawa-alertmanager
+    hostname: abinawa-alertmanager
+    restart: always
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - alertmanager_data:/alertmanager
+    networks:
+      - abinawa-observability
+
+  # ── Grafana ─────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:latest
+    container_name: abinawa-grafana
+    hostname: abinawa-grafana
+    restart: always
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_USERS_ALLOW_ORG_CREATE=false
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel,grafana-worldmap-panel
+      - GF_UNIFIED_ALERTING_ENABLED=true
+      - GF_FEATURE_TOGGLES_ENABLE=tempoLiveTraces
+      - GF_EXPLORE_ENABLED=true
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    networks:
+      - abinawa-observability
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+volumes:
+  prometheus_data:
+    driver: local
+  loki_data:
+    driver: local
+  tempo_data:
+    driver: local
+  alertmanager_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+networks:
+  abinawa-observability:
+    name: abinawa-observability
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.10.0/24

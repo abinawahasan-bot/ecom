@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --header-height: 64px;
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-bg-canvas text-fg-primary;
+  }
+
+  ::selection {
+    @apply bg-brand-500/20 text-fg-primary;
+  }
+
+  *:focus-visible {
+    @apply outline-none ring-2 ring-brand-500 ring-offset-2 ring-offset-bg-canvas;
+  }
+}
+
+@layer components {
+  .container-px {
+    @apply px-4 sm:px-6 lg:px-8;
+  }
+
+  .container-page {
+    @apply mx-auto w-full max-w-content container-px;
+  }
+
+  .nav-link {
+    @apply text-fg-primary hover:text-fg-primary/70 transition-colors duration-fast;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 font-medium select-none transition-all duration-base;
+    @apply disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .btn-primary {
+    @apply btn bg-fg-primary text-bg-canvas hover:bg-fg-primary/90;
+    @apply px-6 h-12 text-base rounded-full;
+  }
+
+  .btn-secondary {
+    @apply btn bg-bg-surface text-fg-primary border border-border-default hover:bg-bg-surfaceRaised;
+    @apply px-6 h-12 text-base rounded-full;
+  }
+
+  .btn-tertiary {
+    @apply btn text-fg-primary hover:bg-bg-surface;
+    @apply px-4 h-10 text-sm rounded-full;
+  }
+
+  .input {
+    @apply w-full h-12 px-4 bg-bg-surface text-fg-primary rounded-md;
+    @apply border border-border-default placeholder:text-fg-tertiary;
+    @apply focus:border-border-focus focus:bg-bg-surfaceRaised transition-colors duration-fast;
+  }
+
+  .eyebrow {
+    @apply text-xs font-medium tracking-widest uppercase text-fg-tertiary;
+  }
+
+  .headline {
+    @apply font-display text-balance;
+  }
+
+  .prose {
+    @apply max-w-prose text-fg-secondary leading-relaxed;
+  }
+}
+
+@layer utilities {
+  .scrollbar-hide {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}

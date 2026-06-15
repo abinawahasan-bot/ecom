@@ -1,0 +1,16 @@
+{
+  "name": "@ecom/eslint-config",
+  "version": "0.1.0",
+  "private": true,
+  "exports": {
+    "./base": "./src/base.mjs",
+    "./react": "./src/react.mjs",
+    "./node": "./src/node.mjs"
+  },
+  "dependencies": {
+    "@eslint/js": "^9.0.0"
+  },
+  "peerDependencies": {
+    "eslint": "^9.0.0"
+  }
+}

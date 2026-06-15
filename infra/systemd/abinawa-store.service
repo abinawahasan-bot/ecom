@@ -1,0 +1,88 @@
+# =============================================================================
+# ABINAWA — Systemd Service Unit
+# Managed by: systemctl
+# =============================================================================
+
+[Unit]
+Description=ABINAWA — Next.js E-Commerce Application
+Documentation=https://github.com/anomalyco/ecom
+After=network-online.target postgresql.service redis.service
+Wants=network-online.target
+RequiresMountsFor=/var/www/abinawa-store
+
+[Service]
+Type=exec
+
+# Runtime
+User=abinawa
+Group=abinawa
+
+# Working directory
+WorkingDirectory=/var/www/abinawa-store
+
+# Environment
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOSTNAME=0.0.0.0
+Environment=NEXT_TELEMETRY_DISABLED=1
+EnvironmentFile=-/var/www/abinawa-store/.env.production
+EnvironmentFile=-/var/www/abinawa-store/apps/web/.env.production
+
+# Executables
+ExecStartPre=/usr/bin/pnpm install --frozen-lockfile --prefer-offline
+ExecStartPre=/usr/bin/pnpm build --filter @ecom/web
+ExecStart=/usr/bin/pnpm start --filter @ecom/web
+ExecReload=/bin/kill -HUP $MAINPID
+
+# Restart
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+# Stop
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=30
+SendSIGKILL=yes
+
+# File descriptors
+LimitNOFILE=65536
+LimitNPROC=32768
+
+# Core dump
+LimitCORE=0
+
+# Scheduling
+CPUAffinity=auto
+Nice=-5
+
+# Security
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateUsers=true
+PrivateIPC=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+LockPersonality=true
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_CHOWN CAP_SETGID CAP_SETUID
+RemoveIPC=true
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

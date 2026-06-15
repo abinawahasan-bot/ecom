@@ -1,0 +1,14 @@
+node_modules
+dist
+build
+.next
+.turbo
+coverage
+pnpm-lock.yaml
+*.min.js
+*.min.css
+CHANGELOG.md
+apps/*/public
+apps/*/.next/cache
+packages/*/dist
+tooling/*/dist

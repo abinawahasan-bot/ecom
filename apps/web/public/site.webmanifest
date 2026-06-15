@@ -1,0 +1,16 @@
+{
+  "name": "ABINAWA",
+  "short_name": "ABINAWA",
+  "description": "Considered objects. Enduring design.",
+  "start_url": "https://www.abinawa-store.com",
+  "display": "standalone",
+  "background_color": "#faf9f6",
+  "theme_color": "#1a1a1a",
+  "orientation": "portrait-primary",
+  "icons": [
+    { "src": "/icons/icon-192x192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512x512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "categories": ["shopping", "lifestyle", "fashion"]
+}

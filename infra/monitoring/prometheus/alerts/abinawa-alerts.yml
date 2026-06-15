@@ -1,0 +1,173 @@
+# =============================================================================
+# ABINAWA — Prometheus Alert Rules
+# =============================================================================
+
+groups:
+  - name: abinawa-app
+    interval: 30s
+    rules:
+      # ── Application Down ────────────────────────────────────────────
+      - alert: ApplicationDown
+        expr: up{job="abinawa-app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "ABINAWA application is down"
+          description: "The application has been unreachable for >1 minute."
+          runbook: "https://wiki.abinawa.internal/runbooks/application-down"
+
+      # ── High Error Rate ────────────────────────────────────────────
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          /
+          sum(rate(http_requests_total[5m]))
+          > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "High HTTP error rate ({{ $value | humanizePercentage }})"
+          description: "Error rate is above 5% for the last 5 minutes."
+          runbook: "https://wiki.abinawa.internal/runbooks/high-error-rate"
+
+      # ── Slow Response Time ────────────────────────────────────────
+      - alert: SlowResponseTime
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 2
+        for: 5m
+        labels:
+          severity: warning
+          team: engineering
+        annotations:
+          summary: "Slow response time (p95: {{ $value }}s)"
+          description: "95th percentile response time is above 2 seconds."
+          runbook: "https://wiki.abinawa.internal/runbooks/slow-response"
+
+  - name: abinawa-system
+    interval: 30s
+    rules:
+      # ── High CPU Usage ──────────────────────────────────────────────
+      - alert: HighCPUUsage
+        expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High CPU usage ({{ $value | humanizePercentage }})"
+          description: "CPU usage is above 80% for >10 minutes."
+
+      # ── High Memory Usage ──────────────────────────────────────────
+      - alert: HighMemoryUsage
+        expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High memory usage ({{ $value | humanizePercentage }})"
+          description: "Memory usage is above 90%."
+
+      # ── Disk Space Low ─────────────────────────────────────────────
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 10
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Disk space critically low ({{ $value | humanize }}%)"
+          description: "Available disk space is below 10%."
+
+      # ── Disk IO High ───────────────────────────────────────────────
+      - alert: HighDiskIO
+        expr: rate(node_disk_io_time_seconds_total[5m]) > 0.8
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High disk I/O"
+          description: "Disk I/O utilization is above 80%."
+
+  - name: abinawa-network
+    interval: 30s
+    rules:
+      # ── SSL Certificate Expiry ─────────────────────────────────────
+      - alert: SSLCertificateExpiring
+        expr: probe_ssl_earliest_cert_expiry{target="https://www.abinawa-store.com"} - time() < 604800
+        for: 1h
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "SSL certificate expiring in {{ $value | humanizeDuration }}"
+          description: "SSL certificate for www.abinawa-store.com expires soon."
+
+      # ── High Network Traffic ──────────────────────────────────────
+      - alert: HighNetworkTraffic
+        expr: rate(node_network_receive_bytes_total[5m]) > 1e9
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High incoming network traffic ({{ $value | humanize }}bps)"
+          description: "Network receive rate is above 1 Gbps."
+
+  - name: abinawa-docker
+    interval: 30s
+    rules:
+      # ── Container Down ─────────────────────────────────────────────
+      - alert: ContainerDown
+        expr: time() - container_last_seen{container_label_com_docker_compose_project="abinawa"} > 60
+        for: 1m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "Docker container {{ $labels.container_label_com_docker_compose_service }} is down"
+          description: "Container has not been seen for >60 seconds."
+
+      # ── Container Restarting ──────────────────────────────────────
+      - alert: ContainerRestartLoop
+        expr: rate(container_restarts_total{container_label_com_docker_compose_project="abinawa"}[15m]) > 2
+        for: 5m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "Container {{ $labels.container_label_com_docker_compose_service }} restarting frequently"
+          description: "More than 2 restarts in 15 minutes."
+
+  - name: abinawa-business
+    interval: 1m
+    rules:
+      # ── Checkout Failure Rate ──────────────────────────────────────
+      - alert: CheckoutFailureRate
+        expr: |
+          sum(rate(http_requests_total{endpoint="/api/checkout",status=~"4..|5.."}[5m]))
+          /
+          sum(rate(http_requests_total{endpoint="/api/checkout"}[5m]))
+          > 0.1
+        for: 5m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "High checkout failure rate ({{ $value | humanizePercentage }})"
+          description: "Checkout failures exceed 10% in the last 5 minutes."
+
+      # ── Payment Provider Errors ──────────────────────────────────
+      - alert: PaymentProviderErrors
+        expr: rate(payment_errors_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "Payment provider errors detected"
+          description: "Payment processing is experiencing errors."

@@ -1,0 +1,9 @@
+{
+  "name": "@ecom/tsconfig",
+  "version": "0.1.0",
+  "private": true,
+  "exports": {
+    "./nextjs.json": "./nextjs.json",
+    "./library.json": "./library.json"
+  }
+}

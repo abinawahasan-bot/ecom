@@ -1,0 +1,129 @@
+# =============================================================================
+# ABINAWA — OpenTelemetry Collector Configuration
+# Collects traces, metrics, and logs from the application
+# =============================================================================
+
+receivers:
+  # OTLP receiver (gRPC + HTTP)
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  # Prometheus receiver (scrapes application metrics)
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'abinawa-app'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['app:3000']
+              labels:
+                service: 'abinawa-app'
+
+  # Host metrics
+  hostmetrics:
+    collection_interval: 30s
+    scrapers:
+      cpu:
+      disk:
+      load:
+      filesystem:
+      memory:
+      network:
+      paging:
+      processes:
+
+  # Jaeger receiver (for legacy clients)
+  jaeger:
+    protocols:
+      thrift_compact:
+        endpoint: 0.0.0.0:6831
+      thrift_binary:
+        endpoint: 0.0.0.0:6832
+
+  # Zipkin receiver
+  zipkin:
+    endpoint: 0.0.0.0:9411
+
+processors:
+  # Batch processing
+  batch:
+    timeout: 10s
+    send_batch_size: 1024
+    send_batch_max_size: 2048
+
+  # Memory limiting
+  memory_limiter:
+    check_interval: 5s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  # Attribute modification
+  attributes:
+    actions:
+      - key: environment
+        value: production
+        action: upsert
+      - key: datacenter
+        value: abinawa-main
+        action: upsert
+
+  # Sampling (head-based for traces)
+  probabilistic_sampler:
+    sampling_percentage: 10
+
+  # Filtering
+  filter:
+    error_mode: ignore
+    traces:
+      span:
+        - '"healthcheck" in name'
+        - '"HealthService" in name'
+
+exporters:
+  # Prometheus remote write (metrics)
+  prometheusremotewrite:
+    endpoint: http://prometheus:9090/api/v1/write
+    resource_to_telemetry_conversion:
+      enabled: true
+
+  # OTLP to Tempo (traces)
+  otlp:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
+  # OTLP to Loki (logs)
+  loki:
+    endpoint: http://loki:3100/loki/api/v1/push
+    tls:
+      insecure: true
+    default_labels_enabled:
+      - job
+      - instance
+      - service
+      - environment
+
+  # Debug (console logging — disable in production)
+  logging:
+    loglevel: warn
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp, jaeger, zipkin]
+      processors: [memory_limiter, batch, attributes, probabilistic_sampler, filter]
+      exporters: [otlp, logging]
+    
+    metrics:
+      receivers: [otlp, prometheus, hostmetrics]
+      processors: [memory_limiter, batch, attributes]
+      exporters: [prometheusremotewrite, logging]
+    
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch, attributes]
+      exporters: [loki, logging]

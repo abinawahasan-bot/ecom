@@ -1,0 +1,62 @@
+# =============================================================================
+# ABINAWA — Grafana Tempo Configuration (Distributed Tracing)
+# =============================================================================
+
+server:
+  http_listen_port: 3200
+  grpc_listen_port: 9095
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+    jaeger:
+      protocols:
+        thrift_compact:
+          endpoint: 0.0.0.0:6831
+        thrift_binary:
+          endpoint: 0.0.0.0:6832
+        thrift_http:
+          endpoint: 0.0.0.0:14268
+    zipkin:
+      endpoint: 0.0.0.0:9411
+
+ingester:
+  lifecycler:
+    ring:
+      kvstore:
+        store: inmemory
+      replication_factor: 1
+
+compactor:
+  compaction:
+    block_retention: 48h
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /tempo/traces
+    pool:
+      max_workers: 100
+      queue_depth: 10000
+
+overrides:
+  max_bytes_per_trace: 5000000
+  max_search_bytes_per_trace: 0
+
+querier:
+  max_concurrent_queries: 20
+  search:
+    max_duration: 168h
+
+query_frontend:
+  search:
+    max_duration: 168h
+    query_backend_after: 0
+    query_ingesters_until: 0

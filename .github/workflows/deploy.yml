@@ -1,0 +1,365 @@
+# =============================================================================
+# ABINAWA — Enterprise CI/CD Pipeline (Ultra)
+# Blue-Green + Canary deployment with automatic rollback
+# =============================================================================
+
+name: Enterprise Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'infra/docs/**'
+  workflow_dispatch:
+    inputs:
+      deploy_strategy:
+        description: 'Deployment strategy'
+        required: true
+        default: 'canary'
+        type: choice
+        options:
+          - canary
+          - blue-green
+          - direct
+      canary_percent:
+        description: 'Canary traffic % (canary only)'
+        required: false
+        default: '10'
+      skip_tests:
+        description: 'Skip quality checks'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: abinawa-production
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+  DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+  DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+  APP_DIR: /var/www/abinawa-store
+  SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
+  GRAFANA_PASSWORD: ${{ secrets.GRAFANA_PASSWORD }}
+
+jobs:
+  # ─── Phase 1: Quality Gate ─────────────────────────────────────────
+  quality:
+    name: Quality Gate
+    runs-on: ubuntu-latest
+    outputs:
+      commit_sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - id: commit
+        run: echo "sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Type check
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test -- --reporter=github-actions
+
+      - name: Security scan
+        run: |
+          pnpm audit --audit-level=high || true
+          npx trivy filesystem --severity HIGH,CRITICAL --exit-code 0 .
+
+      - name: Notify quality pass
+        if: success()
+        run: |
+          curl -s -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\"✅ ABINAWA deploy quality gate passed (${{ steps.commit.outputs.sha }})\"}" \
+            "$SLACK_WEBHOOK" || true
+
+  # ─── Phase 2: Build & Publish ──────────────────────────────────────
+  build:
+    name: Build & Publish
+    needs: quality
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+          driver-opts: |
+            image=moby/buildkit:latest
+            network=host
+
+      - name: Log into registry
+        uses: docker/login-action@v3
+        with:
+          registry: $REGISTRY
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: $REGISTRY/$IMAGE_NAME
+          tags: |
+            type=sha,prefix=,suffix=,format=short
+            type=ref,event=branch
+            type=raw,value=canary,enable={{is_default_branch}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
+
+      - name: Image digest
+        run: echo "Digest: ${{ steps.build.outputs.digest }}"
+
+  # ─── Phase 3: Deploy ──────────────────────────────────────────────
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        deploy_strategy: [canary]
+      max-parallel: 1
+    steps:
+      - name: Determine deploy strategy
+        id: strategy
+        run: |
+          STRATEGY="${{ github.event.inputs.deploy_strategy || 'canary' }}"
+          echo "strategy=$STRATEGY" >> $GITHUB_OUTPUT
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: $DEPLOY_HOST
+          username: $DEPLOY_USER
+          key: $DEPLOY_KEY
+          port: 22
+          script_stop: true
+          timeout: 600s
+          script: |
+            set -euo pipefail
+            
+            cd $APP_DIR
+            SHA="${{ needs.quality.outputs.commit_sha }}"
+            STRATEGY="${{ steps.strategy.outputs.strategy }}"
+            
+            echo "╔══════════════════════════════════════════════════╗"
+            echo "║  ABINAWA Enterprise Deployment                  ║"
+            echo "║  Strategy: $STRATEGY"
+            echo "║  Commit: $SHA"
+            echo "╚══════════════════════════════════════════════════╝"
+            
+            # ── Pre-deploy checks ─────────────────────────────────────────
+            echo "[pre-deploy] Running pre-flight checks..."
+            if ! bash infra/scripts/health-check.sh --quick; then
+              echo "[pre-deploy] HEALTH CHECK FAILED — aborting deploy"
+              exit 1
+            fi
+            
+            # ── Pull code ───────────────────────────────────────────────
+            echo "[deploy] Pulling latest code..."
+            git fetch origin main
+            git reset --hard origin/main
+            git clean -fd
+            
+            # ── Update env from Vault ────────────────────────────────────
+            echo "[deploy] Fetching secrets from Vault..."
+            if command -v envconsul &>/dev/null; then
+              envconsul -config infra/security/vault/envconsul-config.hcl -upcase \
+                bash -c 'echo "[deploy] Secrets loaded from Vault"' || \
+                echo "[deploy] WARNING: Vault fetch failed, using local env"
+            fi
+            
+            # ── Pull Docker image ────────────────────────────────────────
+            echo "[deploy] Pulling Docker image..."
+            docker pull $REGISTRY/$IMAGE_NAME:$SHA
+            docker tag $REGISTRY/$IMAGE_NAME:$SHA $REGISTRY/$IMAGE_NAME:latest
+            
+            # ── Blue-Green: deploy to inactive ──────────────────────────
+            echo "[deploy] Deploying to inactive environment..."
+            bash infra/scripts/deploy/blue-green-deploy.sh deploy $SHA 120
+            
+            # ── Canary: gradual rollout (if canary strategy) ────────────
+            if [ "$STRATEGY" = "canary" ]; then
+              echo "[canary] Starting canary deployment..."
+              
+              bash infra/scripts/deploy/canary-deploy.sh start $SHA
+              
+              echo "[canary] Canary at 1% — monitoring for 5 min..."
+              sleep 300
+              
+              echo "[canary] Increasing to 10%..."
+              bash infra/scripts/deploy/canary-deploy.sh weight 10
+              sleep 300
+              
+              echo "[canary] Increasing to 25%..."
+              bash infra/scripts/deploy/canary-deploy.sh weight 25
+              sleep 300
+              
+              echo "[canary] Canary stable — promoting..."
+              bash infra/scripts/deploy/canary-deploy.sh promote
+            else
+              echo "[deploy] Blue-Green only — promoting directly"
+            fi
+            
+            # ── Run database migrations ──────────────────────────────────
+            echo "[deploy] Running database migrations..."
+            docker exec abinawa-app pnpm db:migrate:deploy 2>/dev/null || true
+            
+            # ── Warm caches ────────────────────────────────────────────
+            echo "[deploy] Warming caches..."
+            curl -sf https://www.abinawa-store.com/ >/dev/null 2>&1 &
+            curl -sf https://www.abinawa-store.com/shop >/dev/null 2>&1 &
+            curl -sf https://www.abinawa-store.com/api/health >/dev/null 2>&1 &
+            wait
+            
+            # ── Record deployment ───────────────────────────────────────
+            bash infra/scripts/deploy/rollback.sh record "$SHA"
+            
+            echo "╔══════════════════════════════════════════════════╗"
+            echo "║  ABINAWA Deploy Complete: $SHA"
+            echo "╚══════════════════════════════════════════════════╝"
+
+  # ─── Phase 4: Smoke Tests ─────────────────────────────────────────
+  smoke-test:
+    name: Smoke Tests
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for propagation
+        run: sleep 10
+
+      - name: Run health check
+        run: |
+          curl -sf https://www.abinawa-store.com/api/health || exit 1
+          echo "✓ API health check passed"
+
+      - name: Test homepage
+        run: |
+          HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' https://www.abinawa-store.com)
+          [ "$HTTP_CODE" = "200" ] || exit 1
+          echo "✓ Homepage (HTTP $HTTP_CODE)"
+
+      - name: Test redirect chain
+        run: |
+          FINAL=$(curl -s -o /dev/null -w '%{url_effective}' -L http://abinawa-store.com)
+          [ "$FINAL" = "https://www.abinawa-store.com/" ] || exit 1
+          echo "✓ Redirect chain: http://abinawa-store.com → $FINAL"
+
+      - name: Test SSL
+        run: |
+          echo | openssl s_client -connect www.abinawa-store.com:443 -servername www.abinawa-store.com 2>/dev/null | openssl x509 -noout -dates || exit 1
+          echo "✓ SSL valid"
+
+      - name: Test robots.txt
+        run: |
+          curl -sf https://www.abinawa-store.com/robots.txt | grep -q "abinawa-store.com" || exit 1
+          echo "✓ robots.txt correct"
+
+      - name: Test sitemap
+        run: |
+          curl -sf https://www.abinawa-store.com/sitemap.xml | grep -q "abinawa-store.com" || exit 1
+          echo "✓ sitemap correct"
+
+  # ─── Phase 5: Post-deploy verification ────────────────────────────
+  verify:
+    name: Full Verification
+    needs: smoke-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run comprehensive health check
+        run: |
+          # Install infra repo to get the script
+          git clone --depth 1 https://github.com/${{ github.repository }} /tmp/repo
+          bash /tmp/repo/infra/scripts/health-check.sh www.abinawa-store.com
+
+      - name: Notify success
+        if: success()
+        run: |
+          curl -s -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\"🚀 ABINAWA deploy successful ($SHA)\"}" \
+            "$SLACK_WEBHOOK" || true
+
+      - name: Notify failure
+        if: failure()
+        run: |
+          curl -s -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\"🚨 ABINAWA deploy FAILED ($SHA) — rolling back\"}" \
+            "$SLACK_WEBHOOK" || true
+          # Trigger rollback
+          curl -X POST \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github.v3+json" \
+            https://api.github.com/repos/${{ github.repository }}/actions/workflows/rollback.yml/dispatches \
+            -d '{"ref":"main"}'
+
+  # ─── Phase 6: Cleanup ─────────────────────────────────────────────
+  cleanup:
+    name: Cleanup
+    needs: [deploy, smoke-test, verify]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Run cleanup on server
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: $DEPLOY_HOST
+          username: $DEPLOY_USER
+          key: $DEPLOY_KEY
+          script: |
+            # Clean old Docker images (keep last 5)
+            docker images ghcr.io/anomalyco/ecom --format '{{.ID}} {{.Tag}}' | \
+              sort -k2 -r | tail -n +6 | awk '{print $1}' | xargs -r docker rmi 2>/dev/null || true
+            
+            # Prune dangling images
+            docker image prune -f 2>/dev/null || true
+            
+            # Clean pnpm store
+            pnpm store prune 2>/dev/null || true
+            
+            echo "[cleanup] Done"

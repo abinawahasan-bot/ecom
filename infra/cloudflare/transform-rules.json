@@ -1,0 +1,42 @@
+{
+  "description": "ABINAWA — Cloudflare Transform Rules",
+  "rules": [
+    {
+      "name": "Remove X-Powered-By",
+      "enabled": true,
+      "action": "set",
+      "action_parameters": {
+        "headers": {
+          "remove": ["x-powered-by", "server"]
+        }
+      },
+      "description": "Remove headers that reveal server technology",
+      "priority": 1
+    },
+    {
+      "name": "Add security headers",
+      "enabled": true,
+      "action": "set",
+      "action_parameters": {
+        "headers": {
+          "set": {
+            "strict-transport-security": {
+              "value": "max-age=63072000; includeSubDomains; preload"
+            },
+            "x-content-type-options": {
+              "value": "nosniff"
+            },
+            "x-frame-options": {
+              "value": "SAMEORIGIN"
+            },
+            "referrer-policy": {
+              "value": "strict-origin-when-cross-origin"
+            }
+          }
+        }
+      },
+      "description": "Apply enterprise security headers at the edge",
+      "priority": 2
+    }
+  ]
+}

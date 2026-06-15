@@ -1,0 +1,105 @@
+import { describe, expect, it, beforeEach } from 'vitest'
+import { act } from '@testing-library/react'
+import { activateCustomerAction, addAddressAction, addNoteAction, blockCustomerAction, createCustomerAction, createCustomerClientStore, deactivateCustomerAction, deleteCustomerAction, deleteNoteAction, getCustomerDetailView, getCustomerStatsView, listCustomerViews, recordActivityAction, removeAddressAction, updateCustomerAction, upgradeTierAction } from './customers-client-store'
+
+let client: ReturnType<typeof createCustomerClientStore>
+
+beforeEach(() => { client = createCustomerClientStore() })
+
+describe('customers client store', () => {
+  it('ui state default values', () => {
+    const s = client.getState()
+    expect(s.query).toBe('')
+    expect(s.statusFilter).toBe('all')
+    expect(s.selectedId).toBeNull()
+    expect(s.isCreateOpen).toBe(false)
+  })
+  it('setQuery / setStatusFilter / setSortField', () => {
+    act(() => { client.getState().setQuery('a@b.co') })
+    act(() => { client.getState().setStatusFilter('active') })
+    act(() => { client.getState().setSortField('totalSpent') })
+    act(() => { client.getState().setSortDir('asc') })
+    expect(client.getState().query).toBe('a@b.co')
+    expect(client.getState().statusFilter).toBe('active')
+    expect(client.getState().sortField).toBe('totalSpent')
+    expect(client.getState().sortDir).toBe('asc')
+  })
+  it('openCreate / closeCreate etc.', () => {
+    act(() => client.getState().openCreate())
+    expect(client.getState().isCreateOpen).toBe(true)
+    act(() => client.getState().closeCreate())
+    expect(client.getState().isCreateOpen).toBe(false)
+    act(() => client.getState().openNote())
+    expect(client.getState().isNoteDialogOpen).toBe(true)
+    act(() => client.getState().openAddress())
+    expect(client.getState().isAddressDialogOpen).toBe(true)
+    act(() => client.getState().openActivity())
+    expect(client.getState().isActivityDialogOpen).toBe(true)
+    act(() => client.getState().openAddressPanel())
+    expect(client.getState().isAddressPanelOpen).toBe(true)
+  })
+  it('setError / setSuccess / reset', () => {
+    act(() => { client.getState().setError('oops'); client.getState().setSuccess('done') })
+    expect(client.getState().errorMessage).toBe('oops')
+    act(() => client.getState().reset())
+    expect(client.getState().errorMessage).toBeNull()
+    expect(client.getState().isCreateOpen).toBe(false)
+  })
+  it('list views empty', () => {
+    expect(listCustomerViews(client).length).toBe(0)
+  })
+  it('create + list + stats', () => {
+    const c = createCustomerAction(client, { email: 'a@b.co', firstName: 'A', lastName: 'B' })
+    expect(c.id).toBeTruthy()
+    const list = listCustomerViews(client)
+    expect(list.length).toBe(1)
+    const stats = getCustomerStatsView(client)
+    expect(stats.total).toBe(1)
+    expect(stats.byStatus['active']).toBe(1)
+  })
+  it('transitions', () => {
+    const c = createCustomerAction(client, { email: 'a@b.co', firstName: 'A', lastName: 'B' })
+    act(() => deactivateCustomerAction(client, c.id))
+    expect(client.store.customers.get(c.id)?.status).toBe('inactive')
+    act(() => activateCustomerAction(client, c.id))
+    expect(client.store.customers.get(c.id)?.status).toBe('active')
+    act(() => blockCustomerAction(client, c.id))
+    expect(client.store.customers.get(c.id)?.status).toBe('blocked')
+    act(() => upgradeTierAction(client, c.id, 'vip'))
+    expect(client.store.customers.get(c.id)?.tier).toBe('vip')
+  })
+  it('update / address / note / activity / delete', () => {
+    const c = createCustomerAction(client, { email: 'a@b.co', firstName: 'A', lastName: 'B' })
+    act(() => updateCustomerAction(client, c.id, { firstName: 'X' }))
+    expect(client.store.customers.get(c.id)?.firstName).toBe('X')
+    act(() => addAddressAction(client, c.id, { label: 'Home', fullName: 'A B', line1: '1', city: 'C', postalCode: '0', country: 'US', isDefault: true }))
+    const addrId = client.store.customers.get(c.id)!.addresses[0]!.id
+    act(() => removeAddressAction(client, c.id, addrId))
+    expect(client.store.customers.get(c.id)!.addresses.length).toBe(0)
+    act(() => addNoteAction(client, c.id, 'note body', 'a1', 'A1', true))
+    const noteId = client.store.customers.get(c.id)!.notes[0]!.id
+    act(() => deleteNoteAction(client, c.id, noteId))
+    expect(client.store.customers.get(c.id)!.notes.length).toBe(0)
+    act(() => recordActivityAction(client, c.id, 'login', 'logged in'))
+    expect(client.store.customers.get(c.id)!.activity.at(-1)!.type).toBe('login')
+    act(() => deleteCustomerAction(client, c.id))
+    expect(client.store.customers.has(c.id)).toBe(false)
+  })
+  it('getCustomerDetailView shape', () => {
+    const c = createCustomerAction(client, { email: 'a@b.co', firstName: 'A', lastName: 'B' })
+    const d = getCustomerDetailView(client, c.id)
+    expect(d).not.toBeNull()
+    expect(d!.tags).toEqual([])
+    expect(getCustomerDetailView(client, 'nope')).toBeNull()
+  })
+  it('filters by query / status / tier', () => {
+    createCustomerAction(client, { email: 'a@b.co', firstName: 'A', lastName: 'B' })
+    createCustomerAction(client, { email: 'c@d.co', firstName: 'C', lastName: 'D', tier: 'vip' })
+    act(() => { client.getState().setQuery('a@') })
+    expect(listCustomerViews(client).length).toBe(1)
+    act(() => { client.getState().setQuery(''); client.getState().setStatusFilter('active') })
+    expect(listCustomerViews(client).length).toBe(2)
+    act(() => { client.getState().setStatusFilter('all'); client.getState().setTierFilter('vip') })
+    expect(listCustomerViews(client).length).toBe(1)
+  })
+})

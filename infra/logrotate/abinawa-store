@@ -1,0 +1,71 @@
+# =============================================================================
+# ABINAWA — Logrotate Configuration
+# /etc/logrotate.d/abinawa-store
+# =============================================================================
+
+# ── Nginx Access Log ────────────────────────────────────────────────
+/var/log/nginx/abinawa-access.log {
+    daily
+    rotate 90
+    compress
+    delaycompress
+    compresscmd /usr/bin/gzip
+    compressoptions -9
+    compressext .gz
+    dateext
+    dateformat -%Y-%m-%d
+    missingok
+    notifempty
+    create 0640 www-data adm
+    sharedscripts
+    postrotate
+        if [ -f /var/run/nginx.pid ]; then
+            kill -USR1 $(cat /var/run/nginx.pid)
+        fi
+    endscript
+}
+
+# ── Nginx Error Log ─────────────────────────────────────────────────
+/var/log/nginx/abinawa-error.log {
+    daily
+    rotate 90
+    compress
+    delaycompress
+    dateext
+    missingok
+    notifempty
+    create 0640 www-data adm
+    sharedscripts
+    postrotate
+        if [ -f /var/run/nginx.pid ]; then
+            kill -USR1 $(cat /var/run/nginx.pid)
+        fi
+    endscript
+}
+
+# ── Application Logs ────────────────────────────────────────────────
+/var/log/abinawa/*.log {
+    daily
+    rotate 30
+    compress
+    delaycompress
+    dateext
+    missingok
+    notifempty
+    create 0640 abinawa abinawa
+    sharedscripts
+    postrotate
+        journalctl --vacuum-time=7d 2>/dev/null || true
+    endscript
+}
+
+# ── Docker Container Logs ──────────────────────────────────────────
+/var/lib/docker/containers/*/*.log {
+    daily
+    rotate 7
+    compress
+    size 100M
+    missingok
+    delaycompress
+    copytruncate
+}

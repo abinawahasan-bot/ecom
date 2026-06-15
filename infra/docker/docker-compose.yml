@@ -1,0 +1,166 @@
+# =============================================================================
+# ABINAWA — Docker Compose (Production)
+# https://www.abinawa-store.com → http://app:3000
+# =============================================================================
+
+name: abinawa
+
+services:
+  # ── Application ──────────────────────────────────────────────────
+  app:
+    image: ghcr.io/abinawa/web:latest
+    container_name: abinawa-app
+    hostname: abinawa-app
+    restart: always
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - ../apps/web/.env.production
+    environment:
+      - NODE_ENV=production
+      - HOSTNAME=0.0.0.0
+      - PORT=3000
+      - STANDALONE_OUTPUT=true
+      - NEXT_TELEMETRY_DISABLED=1
+    networks:
+      - frontend
+      - backend
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r => process.exit(r.ok?0:1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+      start_interval: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 5
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        failure_action: rollback
+        monitor: 60s
+        max_failure_ratio: 0.2
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        failure_action: pause
+        monitor: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+        tag: "{{.Name}}/{{.ID}}"
+    stop_grace_period: 30s
+    stop_signal: SIGTERM
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache
+    volumes:
+      - abinawa_uploads:/app/apps/web/public/uploads:ro
+      - abinawa_next_cache:/app/apps/web/.next/cache
+
+  # ── Nginx Reverse Proxy ──────────────────────────────────────────
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: abinawa-nginx
+    hostname: abinawa-nginx
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ../infra/nginx/abinawa-store.conf:/etc/nginx/conf.d/abinawa-store.conf:ro
+      - ../infra/nginx/performance.conf:/etc/nginx/nginx.conf:ro
+      - ../infra/nginx/ssl-params.conf:/etc/nginx/globals/ssl-params.conf:ro
+      - ../infra/nginx/security-headers.conf:/etc/nginx/globals/security-headers.conf:ro
+      - ../infra/nginx/gzip-params.conf:/etc/nginx/globals/gzip-params.conf:ro
+      - ../infra/nginx/proxy-params.conf:/etc/nginx/globals/proxy-params.conf:ro
+      - ../infra/nginx/cache-params.conf:/etc/nginx/globals/cache-params.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /etc/nginx/ssl:/etc/nginx/ssl:ro
+      - /var/www/acme:/var/www/acme
+      - /var/cache/nginx:/var/cache/nginx
+      - abinawa_next_static:/var/www/abinawa-store/apps/web/.next/static:ro
+      - abinawa_public:/var/www/abinawa-store/apps/web/public:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - frontend
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256M
+        reservations:
+          cpus: "0.25"
+          memory: 128M
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+
+volumes:
+  abinawa_uploads:
+    driver: local
+    driver_opts:
+      type: none
+      device: /data/abinawa/uploads
+      o: bind
+  abinawa_next_cache:
+    driver: local
+  abinawa_next_static:
+    driver: local
+  abinawa_public:
+    driver: local
+
+networks:
+  frontend:
+    name: abinawa-frontend
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+    driver_opts:
+      encrypted: "true"
+  backend:
+    name: abinawa-backend
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.1.0/24
+    driver_opts:
+      encrypted: "true"
