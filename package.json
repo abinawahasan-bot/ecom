@@ -45,7 +45,7 @@
     "deploy:docker": "node ./tooling/scripts/deploy-docker.mjs"
   },
   "dependencies": {
-    "next": "15.5.19"
+    "next": "16.3.1"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.5.0",
